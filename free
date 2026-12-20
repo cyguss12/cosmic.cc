@@ -1,0 +1,2188 @@
+-- cosmic.fun | Key Loader (Hub Layout) + Obsidian Full Script
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local RS = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+local MarketplaceService = game:GetService("MarketplaceService")
+local ContentProvider = game:GetService("ContentProvider")
+local HttpService = game:GetService("HttpService")
+local Stats = game:GetService("Stats")
+
+local plrs = Players
+local me = plrs.LocalPlayer
+local PlayerGui = me:FindFirstChildOfClass("PlayerGui") or me:WaitForChild("PlayerGui", 10)
+
+local DISCORD_INVITE = "https://discord.gg/42SKUKKkJ"
+local BRAND_ICON = "rbxassetid://108756216127933"
+local MENU_ICON = "rbxassetid://108756216127933"
+local ROBRUSH_BANNER_ID = "rbxassetid://134825323600981"
+local VALID_KEY = "COSMIC-RBX-WK9T-4444"
+local KEY_TTL_SECONDS = 12 * 60 * 60
+local KEY_CACHE_FILE = "cosmic.fun/key_cache.json"
+
+local function fetchModule(url)
+	local ok, src = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if not ok or type(src) ~= "string" or #src == 0 then
+		return nil
+	end
+	local fn, loadErr = loadstring(src)
+	if not fn then
+		warn("[cosmic.fun] loadstring error:", loadErr)
+		return nil
+	end
+	local runOk, mod = pcall(fn)
+	if not runOk then
+		warn("[cosmic.fun] module error:", mod)
+		return nil
+	end
+	return mod
+end
+
+local function preloadImages(ids)
+	task.spawn(function()
+		local assets = {}
+		for _, id in ipairs(ids) do
+			if type(id) == "string" and #id > 0 then
+				local img = Instance.new("ImageLabel")
+				img.Image = id
+				table.insert(assets, img)
+			end
+		end
+		if #assets > 0 then
+			pcall(function()
+				ContentProvider:PreloadAsync(assets)
+			end)
+			for _, img in ipairs(assets) do
+				pcall(function()
+					img:Destroy()
+				end)
+			end
+		end
+	end)
+end
+
+local function setImageSafe(imageLabel, fallbackLabel, primaryId, fallbackId)
+	local triedFallback = false
+	local retries = 0
+	imageLabel.Visible = true
+	imageLabel.Image = primaryId or ""
+	if fallbackLabel then
+		fallbackLabel.Visible = false
+	end
+
+	local function checkLoaded()
+		if not imageLabel or not imageLabel.Parent then
+			return
+		end
+		if imageLabel.IsLoaded then
+			imageLabel.Visible = true
+			if fallbackLabel then
+				fallbackLabel.Visible = false
+			end
+			return
+		end
+		if retries < 2 and primaryId and primaryId ~= "" then
+			retries += 1
+			imageLabel.Image = ""
+			task.wait(0.1)
+			imageLabel.Image = primaryId
+			task.delay(1.8, checkLoaded)
+			return
+		end
+		if not triedFallback and fallbackId and fallbackId ~= "" then
+			triedFallback = true
+			imageLabel.Image = fallbackId
+			task.delay(1.8, checkLoaded)
+		else
+			imageLabel.Visible = false
+			if fallbackLabel then
+				fallbackLabel.Visible = true
+			end
+		end
+	end
+
+	imageLabel:GetPropertyChangedSignal("IsLoaded"):Connect(function()
+		if imageLabel.IsLoaded then
+			imageLabel.Visible = true
+			if fallbackLabel then
+				fallbackLabel.Visible = false
+			end
+		end
+	end)
+
+	task.delay(1.5, checkLoaded)
+end
+
+local function verifyKey(inputKey)
+	local k = tostring(inputKey or ""):gsub("^%s+", ""):gsub("%s+$", ""):upper()
+	if k == VALID_KEY then
+		return true, "Key verified!", k
+	end
+	return false, "Invalid key. Use: " .. VALID_KEY, nil
+end
+
+local function saveKeyCache(key)
+	local expiresAt = os.time() + KEY_TTL_SECONDS
+	local payload = {
+		key = key,
+		userId = me.UserId,
+		expiresAt = expiresAt
+	}
+	_G.__CosmicKeyCache = payload
+
+	pcall(function()
+		if makefolder and not (isfolder and isfolder("cosmic.fun")) then
+			makefolder("cosmic.fun")
+		end
+		if writefile then
+			writefile(KEY_CACHE_FILE, HttpService:JSONEncode(payload))
+		end
+	end)
+end
+
+local function loadCachedKey()
+	local now = os.time()
+	local data = nil
+
+	pcall(function()
+		if isfile and readfile and isfile(KEY_CACHE_FILE) then
+			local raw = readfile(KEY_CACHE_FILE)
+			if type(raw) == "string" and #raw > 0 then
+				data = HttpService:JSONDecode(raw)
+			end
+		end
+	end)
+
+	if type(data) ~= "table" and type(_G.__CosmicKeyCache) == "table" then
+		data = _G.__CosmicKeyCache
+	end
+
+	if type(data) == "table"
+		and tonumber(data.expiresAt)
+		and tonumber(data.expiresAt) > now
+		and tonumber(data.userId) == me.UserId
+	then
+		local ok, _, cleanKey = verifyKey(data.key)
+		if ok then
+			return true, cleanKey, tonumber(data.expiresAt) - now
+		end
+	end
+
+	return false, nil, 0
+end
+
+local Repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+local Library = fetchModule(Repo .. "Library.lua")
+if not Library then
+	warn("[cosmic.fun] Failed to load Obsidian Library.lua")
+	return
+end
+
+local ThemeManager = fetchModule(Repo .. "addons/ThemeManager.lua")
+local SaveManager = fetchModule(Repo .. "addons/SaveManager.lua")
+
+local function detectExecutorName()
+	local name = "Executor"
+	pcall(function()
+		if identifyexecutor then
+			local id = identifyexecutor()
+			if type(id) == "string" and #id > 0 then
+				name = id
+			end
+		elseif getexecutorname then
+			local id = getexecutorname()
+			if type(id) == "string" and #id > 0 then
+				name = id
+			end
+		end
+	end)
+	return name
+end
+
+local function detectPingMs()
+	local ping = 0
+	pcall(function()
+		local net = Stats and Stats.Network and Stats.Network.ServerStatsItem
+		local dataPing = net and net:FindFirstChild("Data Ping")
+		if dataPing then
+			ping = math.floor(tonumber(dataPing:GetValue()) or 0)
+		end
+	end)
+	if ping <= 0 then
+		pcall(function()
+			ping = math.floor((me:GetNetworkPing() or 0) * 1000)
+		end)
+	end
+	return ping
+end
+
+local function fetchGameTitle()
+	local gameTitle = "ROB RUSH"
+	pcall(function()
+		local info = MarketplaceService:GetProductInfo(game.PlaceId)
+		if info and type(info.Name) == "string" and #info.Name > 0 then
+			gameTitle = string.upper(info.Name)
+		end
+	end)
+	return gameTitle
+end
+
+local function waitForKeyUI()
+	local cachedOk, cachedKey = loadCachedKey()
+	if cachedOk and cachedKey then
+		return true, cachedKey
+	end
+
+	preloadImages({ BRAND_ICON, MENU_ICON, ROBRUSH_BANNER_ID })
+
+	local parentGui = PlayerGui
+	pcall(function()
+		if gethui then
+			parentGui = gethui()
+		elseif CoreGui and CoreGui:FindFirstChild("RobloxGui") then
+			parentGui = CoreGui
+		end
+	end)
+
+	local old = parentGui and parentGui:FindFirstChild("CosmicKeyLoader")
+	if old then
+		pcall(function()
+			old:Destroy()
+		end)
+	end
+
+	local done = false
+	local unlocked = false
+	local verifiedKey = nil
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "CosmicKeyLoader"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = parentGui
+
+	local backdrop = Instance.new("Frame")
+	backdrop.Size = UDim2.fromScale(1, 1)
+	backdrop.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	backdrop.BackgroundTransparency = 0.45
+	backdrop.BorderSizePixel = 0
+	backdrop.Parent = gui
+
+	local card = Instance.new("Frame")
+	card.Size = UDim2.fromOffset(740, 445)
+	card.Position = UDim2.fromScale(0.5, 0.5)
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.BackgroundColor3 = Color3.fromRGB(16, 17, 20)
+	card.BorderSizePixel = 0
+	card.Parent = gui
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+
+	local cardStroke = Instance.new("UIStroke", card)
+	cardStroke.Color = Color3.fromRGB(36, 39, 46)
+	cardStroke.Thickness = 1
+
+	local left = Instance.new("Frame")
+	left.Size = UDim2.new(0, 265, 1, -46)
+	left.Position = UDim2.fromOffset(0, 0)
+	left.BackgroundColor3 = Color3.fromRGB(19, 20, 24)
+	left.BorderSizePixel = 0
+	left.Parent = card
+	Instance.new("UICorner", left).CornerRadius = UDim.new(0, 12)
+
+	local leftDivider = Instance.new("Frame")
+	leftDivider.Size = UDim2.new(0, 1, 1, 0)
+	leftDivider.Position = UDim2.new(1, -1, 0, 0)
+	leftDivider.BackgroundColor3 = Color3.fromRGB(34, 37, 44)
+	leftDivider.BorderSizePixel = 0
+	leftDivider.Parent = left
+
+	local bannerFrame = Instance.new("Frame")
+	bannerFrame.Size = UDim2.new(1, -32, 0, 132)
+	bannerFrame.Position = UDim2.fromOffset(16, 16)
+	bannerFrame.BackgroundColor3 = Color3.fromRGB(24, 26, 32)
+	bannerFrame.BorderSizePixel = 0
+	bannerFrame.Parent = left
+	Instance.new("UICorner", bannerFrame).CornerRadius = UDim.new(0, 8)
+
+	local bannerStroke = Instance.new("UIStroke", bannerFrame)
+	bannerStroke.Color = Color3.fromRGB(40, 44, 54)
+	bannerStroke.Thickness = 1
+
+	local banner = Instance.new("ImageLabel")
+	banner.Size = UDim2.fromScale(1, 1)
+	banner.BackgroundTransparency = 1
+	banner.BorderSizePixel = 0
+	banner.ScaleType = Enum.ScaleType.Fit
+	banner.Parent = bannerFrame
+
+	local bannerFallback = Instance.new("TextLabel")
+	bannerFallback.Size = UDim2.fromScale(1, 1)
+	bannerFallback.BackgroundTransparency = 1
+	bannerFallback.Font = Enum.Font.GothamBlack
+	bannerFallback.TextSize = 20
+	bannerFallback.TextColor3 = Color3.fromRGB(241, 245, 249)
+	bannerFallback.Text = "cosmic.fun"
+	bannerFallback.Visible = false
+	bannerFallback.Parent = bannerFrame
+
+	setImageSafe(banner, bannerFallback, ROBRUSH_BANNER_ID, MENU_ICON)
+
+	local gameName = Instance.new("TextLabel")
+	gameName.Size = UDim2.new(1, -32, 0, 24)
+	gameName.Position = UDim2.fromOffset(16, 158)
+	gameName.BackgroundTransparency = 1
+	gameName.Font = Enum.Font.GothamBold
+	gameName.TextSize = 15
+	gameName.TextXAlignment = Enum.TextXAlignment.Left
+	gameName.TextColor3 = Color3.fromRGB(244, 244, 246)
+	gameName.Text = fetchGameTitle()
+	gameName.Parent = left
+
+	local playingLbl = Instance.new("TextLabel")
+	playingLbl.Size = UDim2.new(1, -32, 0, 18)
+	playingLbl.Position = UDim2.fromOffset(16, 180)
+	playingLbl.BackgroundTransparency = 1
+	playingLbl.Font = Enum.Font.Gotham
+	playingLbl.TextSize = 12
+	playingLbl.TextXAlignment = Enum.TextXAlignment.Left
+	playingLbl.TextColor3 = Color3.fromRGB(156, 163, 175)
+	playingLbl.Text = "Active server session"
+	playingLbl.Parent = left
+
+	local function addMetaRow(y, labelText, valueText, valueColor)
+		local l = Instance.new("TextLabel")
+		l.Size = UDim2.new(0.5, -16, 0, 22)
+		l.Position = UDim2.fromOffset(16, y)
+		l.BackgroundTransparency = 1
+		l.Font = Enum.Font.Gotham
+		l.TextSize = 13
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.TextColor3 = Color3.fromRGB(156, 163, 175)
+		l.Text = labelText
+		l.Parent = left
+
+		local v = Instance.new("TextLabel")
+		v.Size = UDim2.new(0.5, -16, 0, 22)
+		v.Position = UDim2.new(0.5, 0, 0, y)
+		v.BackgroundTransparency = 1
+		v.Font = Enum.Font.GothamBold
+		v.TextSize = 13
+		v.TextXAlignment = Enum.TextXAlignment.Right
+		v.TextColor3 = valueColor or Color3.fromRGB(229, 231, 235)
+		v.Text = valueText
+		v.Parent = left
+		return v
+	end
+
+	local playersVal = addMetaRow(222, "Players", tostring(#plrs:GetPlayers()) .. " / " .. tostring(Players.MaxPlayers))
+	addMetaRow(250, "Executor", detectExecutorName())
+	local pingVal = addMetaRow(278, "Ping", tostring(detectPingMs()) .. " ms", Color3.fromRGB(250, 204, 21))
+
+	local brandMiniIcon = Instance.new("ImageLabel")
+	brandMiniIcon.Size = UDim2.fromOffset(34, 34)
+	brandMiniIcon.Position = UDim2.new(0, 16, 1, -50)
+	brandMiniIcon.BackgroundTransparency = 1
+	brandMiniIcon.ScaleType = Enum.ScaleType.Fit
+	brandMiniIcon.Parent = left
+
+	local brandMiniFallback = Instance.new("TextLabel")
+	brandMiniFallback.Size = brandMiniIcon.Size
+	brandMiniFallback.Position = brandMiniIcon.Position
+	brandMiniFallback.BackgroundTransparency = 1
+	brandMiniFallback.Font = Enum.Font.GothamBlack
+	brandMiniFallback.TextSize = 22
+	brandMiniFallback.TextColor3 = Color3.fromRGB(96, 165, 250)
+	brandMiniFallback.Text = "C"
+	brandMiniFallback.Visible = false
+	brandMiniFallback.Parent = left
+	setImageSafe(brandMiniIcon, brandMiniFallback, BRAND_ICON, nil)
+
+	local brandMiniTitle = Instance.new("TextLabel")
+	brandMiniTitle.Size = UDim2.new(1, -70, 0, 18)
+	brandMiniTitle.Position = UDim2.new(0, 58, 1, -50)
+	brandMiniTitle.BackgroundTransparency = 1
+	brandMiniTitle.Font = Enum.Font.GothamBold
+	brandMiniTitle.TextSize = 13
+	brandMiniTitle.TextXAlignment = Enum.TextXAlignment.Left
+	brandMiniTitle.TextColor3 = Color3.fromRGB(244, 244, 246)
+	brandMiniTitle.Text = "cosmic.fun"
+	brandMiniTitle.Parent = left
+
+	local brandMiniSub = Instance.new("TextLabel")
+	brandMiniSub.Size = UDim2.new(1, -70, 0, 16)
+	brandMiniSub.Position = UDim2.new(0, 58, 1, -33)
+	brandMiniSub.BackgroundTransparency = 1
+	brandMiniSub.Font = Enum.Font.Gotham
+	brandMiniSub.TextSize = 11
+	brandMiniSub.TextXAlignment = Enum.TextXAlignment.Left
+	brandMiniSub.TextColor3 = Color3.fromRGB(115, 122, 134)
+	brandMiniSub.Text = "discord.gg/42SKUKKkJ"
+	brandMiniSub.Parent = left
+
+	local right = Instance.new("Frame")
+	right.Size = UDim2.new(1, -265, 1, -46)
+	right.Position = UDim2.fromOffset(265, 0)
+	right.BackgroundTransparency = 1
+	right.Parent = card
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Size = UDim2.fromOffset(30, 30)
+	closeBtn.Position = UDim2.new(1, -44, 0, 14)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(28, 30, 36)
+	closeBtn.TextColor3 = Color3.fromRGB(229, 231, 235)
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 13
+	closeBtn.Text = "X"
+	closeBtn.Parent = right
+	Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+	local headerIcon = Instance.new("ImageLabel")
+	headerIcon.Size = UDim2.fromOffset(46, 46)
+	headerIcon.Position = UDim2.fromOffset(28, 22)
+	headerIcon.BackgroundTransparency = 1
+	headerIcon.ScaleType = Enum.ScaleType.Fit
+	headerIcon.Parent = right
+
+	local headerIconFallback = Instance.new("TextLabel")
+	headerIconFallback.Size = headerIcon.Size
+	headerIconFallback.Position = headerIcon.Position
+	headerIconFallback.BackgroundTransparency = 1
+	headerIconFallback.Font = Enum.Font.GothamBlack
+	headerIconFallback.TextSize = 28
+	headerIconFallback.TextColor3 = Color3.fromRGB(96, 165, 250)
+	headerIconFallback.Text = "C"
+	headerIconFallback.Visible = false
+	headerIconFallback.Parent = right
+	setImageSafe(headerIcon, headerIconFallback, BRAND_ICON, nil)
+
+	local headerTitle = Instance.new("TextLabel")
+	headerTitle.Size = UDim2.new(1, -120, 0, 26)
+	headerTitle.Position = UDim2.fromOffset(84, 21)
+	headerTitle.BackgroundTransparency = 1
+	headerTitle.Font = Enum.Font.GothamBold
+	headerTitle.TextSize = 20
+	headerTitle.TextXAlignment = Enum.TextXAlignment.Left
+	headerTitle.TextColor3 = Color3.fromRGB(248, 250, 252)
+	headerTitle.Text = "cosmic.fun"
+	headerTitle.Parent = right
+
+	local headerLink = Instance.new("TextLabel")
+	headerLink.Size = UDim2.new(1, -120, 0, 18)
+	headerLink.Position = UDim2.fromOffset(84, 47)
+	headerLink.BackgroundTransparency = 1
+	headerLink.Font = Enum.Font.GothamMedium
+	headerLink.TextSize = 12
+	headerLink.TextXAlignment = Enum.TextXAlignment.Left
+	headerLink.TextColor3 = Color3.fromRGB(96, 165, 250)
+	headerLink.Text = DISCORD_INVITE
+	headerLink.Parent = right
+
+	local enterLbl = Instance.new("TextLabel")
+	enterLbl.Size = UDim2.new(1, -56, 0, 22)
+	enterLbl.Position = UDim2.fromOffset(28, 92)
+	enterLbl.BackgroundTransparency = 1
+	enterLbl.Font = Enum.Font.GothamBold
+	enterLbl.TextSize = 15
+	enterLbl.TextXAlignment = Enum.TextXAlignment.Left
+	enterLbl.TextColor3 = Color3.fromRGB(244, 244, 246)
+	enterLbl.Text = "Enter your key"
+	enterLbl.Parent = right
+
+	local enterSub = Instance.new("TextLabel")
+	enterSub.Size = UDim2.new(1, -56, 0, 18)
+	enterSub.Position = UDim2.fromOffset(28, 114)
+	enterSub.BackgroundTransparency = 1
+	enterSub.Font = Enum.Font.Gotham
+	enterSub.TextSize = 12
+	enterSub.TextXAlignment = Enum.TextXAlignment.Left
+	enterSub.TextColor3 = Color3.fromRGB(148, 163, 184)
+	enterSub.Text = "Saved for 12h after activation or join Discord."
+	enterSub.Parent = right
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(1, -56, 0, 44)
+	box.Position = UDim2.fromOffset(28, 142)
+	box.BackgroundColor3 = Color3.fromRGB(22, 24, 29)
+	box.TextColor3 = Color3.fromRGB(241, 245, 249)
+	box.PlaceholderText = VALID_KEY
+	box.PlaceholderColor3 = Color3.fromRGB(115, 122, 134)
+	box.Font = Enum.Font.GothamMedium
+	box.TextSize = 13
+	box.TextXAlignment = Enum.TextXAlignment.Left
+	box.ClearTextOnFocus = false
+	box.Parent = right
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 7)
+
+	local boxPad = Instance.new("UIPadding", box)
+	boxPad.PaddingLeft = UDim.new(0, 12)
+	boxPad.PaddingRight = UDim.new(0, 12)
+
+	local boxStroke = Instance.new("UIStroke", box)
+	boxStroke.Color = Color3.fromRGB(48, 53, 64)
+	boxStroke.Thickness = 1
+
+	local status = Instance.new("TextLabel")
+	status.Size = UDim2.new(1, -56, 0, 20)
+	status.Position = UDim2.fromOffset(28, 192)
+	status.BackgroundTransparency = 1
+	status.Font = Enum.Font.GothamMedium
+	status.TextSize = 12
+	status.TextXAlignment = Enum.TextXAlignment.Left
+	status.TextColor3 = Color3.fromRGB(148, 163, 184)
+	status.Text = "Status: Waiting for key..."
+	status.Parent = right
+
+	local joinDiscordBtn = Instance.new("TextButton")
+	joinDiscordBtn.Size = UDim2.new(0.5, -34, 0, 42)
+	joinDiscordBtn.Position = UDim2.fromOffset(28, 222)
+	joinDiscordBtn.BackgroundColor3 = Color3.fromRGB(25, 27, 32)
+	joinDiscordBtn.TextColor3 = Color3.fromRGB(229, 231, 235)
+	joinDiscordBtn.Font = Enum.Font.GothamBold
+	joinDiscordBtn.TextSize = 13
+	joinDiscordBtn.Text = "Join Discord"
+	joinDiscordBtn.Parent = right
+	Instance.new("UICorner", joinDiscordBtn).CornerRadius = UDim.new(0, 7)
+
+	local joinStroke = Instance.new("UIStroke", joinDiscordBtn)
+	joinStroke.Color = Color3.fromRGB(52, 57, 68)
+	joinStroke.Thickness = 1
+
+	local checkKeyBtn = Instance.new("TextButton")
+	checkKeyBtn.Size = UDim2.new(0.5, -34, 0, 42)
+	checkKeyBtn.Position = UDim2.new(0.5, 6, 0, 222)
+	checkKeyBtn.BackgroundColor3 = Color3.fromRGB(96, 165, 250)
+	checkKeyBtn.TextColor3 = Color3.fromRGB(12, 16, 24)
+	checkKeyBtn.Font = Enum.Font.GothamBold
+	checkKeyBtn.TextSize = 13
+	checkKeyBtn.Text = "Check Key"
+	checkKeyBtn.Parent = right
+	Instance.new("UICorner", checkKeyBtn).CornerRadius = UDim.new(0, 7)
+
+	local guideTitle = Instance.new("TextLabel")
+	guideTitle.Size = UDim2.new(1, -56, 0, 20)
+	guideTitle.Position = UDim2.fromOffset(28, 278)
+	guideTitle.BackgroundTransparency = 1
+	guideTitle.Font = Enum.Font.GothamBold
+	guideTitle.TextSize = 13
+	guideTitle.TextXAlignment = Enum.TextXAlignment.Left
+	guideTitle.TextColor3 = Color3.fromRGB(229, 231, 235)
+	guideTitle.Text = "How to unlock cosmic.fun"
+	guideTitle.Parent = right
+
+	local guideText = Instance.new("TextLabel")
+	guideText.Size = UDim2.new(1, -56, 0, 66)
+	guideText.Position = UDim2.fromOffset(28, 300)
+	guideText.BackgroundTransparency = 1
+	guideText.Font = Enum.Font.Gotham
+	guideText.TextSize = 12
+	guideText.TextXAlignment = Enum.TextXAlignment.Left
+	guideText.TextYAlignment = Enum.TextYAlignment.Top
+	guideText.TextColor3 = Color3.fromRGB(156, 163, 175)
+	guideText.Text = "1  Press Join Discord to copy " .. DISCORD_INVITE .. "\n2  Paste key: " .. VALID_KEY .. "\n3  Press Check Key (saved for 12h)"
+	guideText.Parent = right
+
+	local footer = Instance.new("Frame")
+	footer.Size = UDim2.new(1, 0, 0, 46)
+	footer.Position = UDim2.new(0, 0, 1, -46)
+	footer.BackgroundColor3 = Color3.fromRGB(13, 14, 17)
+	footer.BorderSizePixel = 0
+	footer.Parent = card
+
+	local footerTopLine = Instance.new("Frame")
+	footerTopLine.Size = UDim2.new(1, 0, 0, 1)
+	footerTopLine.BackgroundColor3 = Color3.fromRGB(34, 37, 44)
+	footerTopLine.BorderSizePixel = 0
+	footerTopLine.Parent = footer
+
+	local footerIcon = Instance.new("ImageLabel")
+	footerIcon.Size = UDim2.fromOffset(24, 24)
+	footerIcon.Position = UDim2.fromOffset(18, 11)
+	footerIcon.BackgroundTransparency = 1
+	footerIcon.ScaleType = Enum.ScaleType.Fit
+	footerIcon.Parent = footer
+
+	local footerIconFallback = Instance.new("TextLabel")
+	footerIconFallback.Size = footerIcon.Size
+	footerIconFallback.Position = footerIcon.Position
+	footerIconFallback.BackgroundTransparency = 1
+	footerIconFallback.Font = Enum.Font.GothamBlack
+	footerIconFallback.TextSize = 18
+	footerIconFallback.TextColor3 = Color3.fromRGB(96, 165, 250)
+	footerIconFallback.Text = "C"
+	footerIconFallback.Visible = false
+	footerIconFallback.Parent = footer
+	setImageSafe(footerIcon, footerIconFallback, BRAND_ICON, nil)
+
+	local footerBrand = Instance.new("TextLabel")
+	footerBrand.Size = UDim2.new(0.5, -50, 1, 0)
+	footerBrand.Position = UDim2.fromOffset(48, 0)
+	footerBrand.BackgroundTransparency = 1
+	footerBrand.Font = Enum.Font.GothamBold
+	footerBrand.TextSize = 13
+	footerBrand.TextXAlignment = Enum.TextXAlignment.Left
+	footerBrand.TextColor3 = Color3.fromRGB(229, 231, 235)
+	footerBrand.Text = "cosmic.fun"
+	footerBrand.Parent = footer
+
+	local footerLink = Instance.new("TextLabel")
+	footerLink.Size = UDim2.new(0.5, -24, 1, 0)
+	footerLink.Position = UDim2.new(0.5, 0, 0, 0)
+	footerLink.BackgroundTransparency = 1
+	footerLink.Font = Enum.Font.GothamMedium
+	footerLink.TextSize = 12
+	footerLink.TextXAlignment = Enum.TextXAlignment.Right
+	footerLink.TextColor3 = Color3.fromRGB(148, 163, 184)
+	footerLink.Text = "discord.gg/42SKUKKkJ"
+	footerLink.Parent = footer
+
+	joinDiscordBtn.MouseButton1Click:Connect(function()
+		local copied = false
+		pcall(function()
+			if setclipboard then
+				setclipboard(DISCORD_INVITE)
+				copied = true
+			elseif toclipboard then
+				toclipboard(DISCORD_INVITE)
+				copied = true
+			end
+		end)
+		status.TextColor3 = copied and Color3.fromRGB(96, 165, 250) or Color3.fromRGB(250, 204, 21)
+		status.Text = copied and ("Copied: " .. DISCORD_INVITE) or ("Link: " .. DISCORD_INVITE)
+	end)
+
+	checkKeyBtn.MouseButton1Click:Connect(function()
+		status.TextColor3 = Color3.fromRGB(148, 163, 184)
+		status.Text = "Checking key..."
+		local input = box.Text ~= "" and box.Text or VALID_KEY
+		local ok, msg, cleanKey = verifyKey(input)
+		if ok then
+			saveKeyCache(cleanKey)
+			status.TextColor3 = Color3.fromRGB(74, 222, 128)
+			status.Text = msg .. " (saved 12h)"
+			task.wait(0.3)
+			unlocked = true
+			verifiedKey = cleanKey
+			done = true
+		else
+			status.TextColor3 = Color3.fromRGB(248, 113, 113)
+			status.Text = msg
+		end
+	end)
+
+	closeBtn.MouseButton1Click:Connect(function()
+		unlocked = false
+		done = true
+	end)
+
+	local lastMeta = 0
+	while not done do
+		if os.clock() - lastMeta > 1.5 then
+			lastMeta = os.clock()
+			pcall(function()
+				playersVal.Text = tostring(#plrs:GetPlayers()) .. " / " .. tostring(Players.MaxPlayers)
+				pingVal.Text = tostring(detectPingMs()) .. " ms"
+			end)
+		end
+		task.wait(0.05)
+	end
+
+	pcall(function()
+		gui:Destroy()
+	end)
+	return unlocked, verifiedKey
+end
+
+local unlocked, activeKey = waitForKeyUI()
+if not unlocked or not activeKey then
+	return
+end
+
+-- MAIN SCRIPT
+pcall(function()
+	if _G.__CosmicObsidianConn then
+		_G.__CosmicObsidianConn:Disconnect()
+		_G.__CosmicObsidianConn = nil
+	end
+	if _G.__CosmicVehicleConn then
+		_G.__CosmicVehicleConn:Disconnect()
+		_G.__CosmicVehicleConn = nil
+	end
+end)
+
+local overlayParent = PlayerGui
+pcall(function()
+	if gethui then
+		overlayParent = gethui()
+	elseif CoreGui and CoreGui:FindFirstChild("RobloxGui") then
+		overlayParent = CoreGui
+	end
+end)
+
+for _, parent in ipairs({ PlayerGui, overlayParent }) do
+	if parent then
+		for _, name in ipairs({ "CosmicObsidianFov", "CosmicFovOverlay", "CosmicInfoHud" }) do
+			local old = parent:FindFirstChild(name)
+			if old then
+				pcall(function()
+					old:Destroy()
+				end)
+			end
+		end
+	end
+end
+
+local State = {
+	ActiveKey = activeKey,
+	KeyVerified = true,
+
+	SilentAim = true,
+	IgnoreVehicles = true,
+	VisibleCheck = false,
+	TeamCheck = true,
+	FovCircle = true,
+	FovColor = Color3.fromRGB(56, 189, 248),
+	FovRadius = 260,
+	Snapline = false,
+	HitPart = "Head",
+	HitChance = 100,
+	Multipoint = false,
+	MultipointScale = 95,
+	ResolveAA = false,
+	IgnoreDown = true,
+	TriggerBot = false,
+	TriggerDelay = 0.08,
+	TriggerRequireTool = true,
+	NoRecoil = false,
+	NoSpread = false,
+	InstantEquip = false,
+	RapidFire = false,
+	FireRateMult = 2.5,
+	AutoFire = false,
+
+	EspEnabled = false,
+	EspBox = true,
+	EspBoxColor = Color3.fromRGB(224, 242, 254),
+	EspName = true,
+	EspNameColor = Color3.fromRGB(224, 242, 254),
+	EspRole = true,
+	EspDistance = true,
+	EspDistColor = Color3.fromRGB(125, 211, 252),
+	EspHealth = true,
+	EspHpColor = Color3.fromRGB(56, 189, 248),
+	EspTool = true,
+	EspToolColor = Color3.fromRGB(186, 230, 253),
+	NpcEsp = false,
+	EspTracer = false,
+	EspTracerColor = Color3.fromRGB(56, 189, 248),
+	SkeletonEsp = false,
+	SkeletonDistance = 250,
+
+	EspChams = false,
+	ChamsMode = "Highlight",
+	ChamFillTransparency = 50,
+	ChamOutlineTransparency = 0,
+	ChamRange = 400,
+	ChamsThroughWalls = true,
+	EspChamsColor = Color3.fromRGB(14, 165, 233),
+
+	RainbowEsp = false,
+	RainbowSpeed = 1,
+
+	RobEsp = false,
+	RobArrow = false,
+	PoiEsp = false,
+	AlarmEsp = false,
+	DeathBagEsp = false,
+	HeistEsp = false,
+	CargoEsp = false,
+	EspMaxDist = 350,
+	RadarEnabled = false,
+	RadarRange = 150,
+	RadarSize = 220,
+
+	EspTextSize = 13,
+	HideTeammates = false,
+	UseTeamColors = false,
+	ShowDeadPlayers = false,
+
+	BulletTracers = true,
+	TracerColor = Color3.fromRGB(56, 189, 248),
+	TracerWidth = 0.2,
+	TracerDuration = 0.5,
+	InfoHud = true,
+	CameraFov = 70,
+	FovOverride = false,
+	ZoomEnabled = false,
+	ZoomFov = 25,
+	AlwaysDay = false,
+	NoFog = false,
+	NoSun = false,
+	Fullbright = false,
+
+	WalkSpeedEnabled = false,
+	WalkSpeedValue = 25,
+	JumpPowerEnabled = false,
+	JumpPowerValue = 22,
+	DoubleJump = false,
+	SpeedCloak = false,
+	SpinBot = false,
+	SpinSpeed = 720,
+	Noclip = false,
+	NoclipMode = "Phase Walls",
+	NoclipFlySpeed = 40,
+	VehicleSpeedMult = 2,
+	VehicleSpeedBoost = false,
+	VehicleBoostMode = "Hold",
+	VehicleBoostKey = Enum.KeyCode.V
+}
+
+_G.__CosmicKeySession = {
+	Key = activeKey,
+	Verified = true
+}
+
+local function valToggle(flag, default)
+	local ok, val = pcall(function()
+		local t = Library.Toggles or Library.ToggleFlags
+		if type(t) == "table" and t[flag] ~= nil then
+			return type(t[flag]) == "table" and t[flag].Value or t[flag]
+		end
+		return State[flag]
+	end)
+	if ok and type(val) == "boolean" then
+		return val
+	end
+	if State[flag] ~= nil then
+		return State[flag] == true
+	end
+	return default == true
+end
+
+local function valOpt(flag, default)
+	local ok, val = pcall(function()
+		local o = Library.Options
+		if type(o) == "table" and o[flag] ~= nil then
+			return type(o[flag]) == "table" and o[flag].Value or o[flag]
+		end
+		return State[flag]
+	end)
+	if ok and val ~= nil then
+		return val
+	end
+	return State[flag] ~= nil and State[flag] or default
+end
+
+local function bindToggle(box, flag, opts)
+	opts = opts or {}
+	local userCb = opts.Callback
+	opts.Callback = function(v)
+		State[flag] = v
+		if userCb then
+			pcall(userCb, v)
+		end
+	end
+	return box:AddToggle(flag, opts)
+end
+
+local function bindSlider(box, flag, opts)
+	opts = opts or {}
+	local userCb = opts.Callback
+	opts.Callback = function(v)
+		State[flag] = v
+		if userCb then
+			pcall(userCb, v)
+		end
+	end
+	return box:AddSlider(flag, opts)
+end
+
+local function bindDropdown(box, flag, opts)
+	opts = opts or {}
+	local userCb = opts.Callback
+	opts.Callback = function(v)
+		State[flag] = v
+		if userCb then
+			pcall(userCb, v)
+		end
+	end
+	return box:AddDropdown(flag, opts)
+end
+
+local Window = Library:CreateWindow({
+	Title = "cosmic.fun",
+	Footer = "Hello, " .. me.Name .. "  |  Key: " .. activeKey .. "  |  RightCtrl: hide",
+	Icon = MENU_ICON,
+	NotifySide = "Right",
+	ShowCustomCursor = false
+})
+
+local Tabs = {
+	Combat = Window:AddTab("Combat", "target"),
+	Visuals = Window:AddTab("Visuals", "eye"),
+	Misc = Window:AddTab("Misc", "sliders"),
+	Configs = Window:AddTab("Configs", "folder")
+}
+
+-- COMBAT
+local AimBox = Tabs.Combat:AddLeftGroupbox("Silent aim")
+bindToggle(AimBox, "SilentAim", { Text = "Silent aim", Default = true })
+bindToggle(AimBox, "IgnoreVehicles", { Text = "Ignore vehicles", Default = true })
+bindToggle(AimBox, "VisibleCheck", { Text = "Visible check", Default = false })
+bindToggle(AimBox, "TeamCheck", { Text = "Team check", Default = true })
+bindToggle(AimBox, "IgnoreDown", { Text = "Ignore down/dead", Default = true })
+bindToggle(AimBox, "FovCircle", { Text = "FOV circle", Default = true })
+	:AddColorPicker("FovColor", { Default = State.FovColor, Title = "FOV color", Callback = function(c) State.FovColor = c end })
+bindSlider(AimBox, "FovRadius", { Text = "FOV radius", Default = 260, Min = 25, Max = 800, Rounding = 0 })
+bindToggle(AimBox, "Snapline", { Text = "Snapline", Default = false })
+bindDropdown(AimBox, "HitPart", { Text = "Hit part", Values = { "Head", "HumanoidRootPart" }, Default = 1 })
+bindSlider(AimBox, "HitChance", { Text = "Hit chance", Default = 100, Min = 1, Max = 100, Rounding = 0 })
+bindToggle(AimBox, "Multipoint", { Text = "Multipoint", Default = false })
+bindSlider(AimBox, "MultipointScale", { Text = "Multipoint scale", Default = 95, Min = 10, Max = 150, Rounding = 0 })
+bindToggle(AimBox, "ResolveAA", { Text = "Resolve AA", Default = false })
+bindToggle(AimBox, "TriggerBot", { Text = "Trigger bot", Default = false })
+bindSlider(AimBox, "TriggerDelay", { Text = "Trigger delay (s)", Default = 0.08, Min = 0.02, Max = 0.5, Rounding = 2 })
+bindToggle(AimBox, "TriggerRequireTool", { Text = "Require equipped tool", Default = true })
+
+local WeaponBox = Tabs.Combat:AddRightGroupbox("Weapon mods")
+bindToggle(WeaponBox, "NoRecoil", { Text = "No recoil", Default = false })
+bindToggle(WeaponBox, "NoSpread", { Text = "No spread", Default = false })
+bindToggle(WeaponBox, "InstantEquip", { Text = "Instant equip", Default = false })
+bindToggle(WeaponBox, "RapidFire", { Text = "Rapid fire", Default = false })
+bindSlider(WeaponBox, "FireRateMult", { Text = "Fire rate mult", Default = 2.5, Min = 1.0, Max = 10.0, Rounding = 1 })
+bindToggle(WeaponBox, "AutoFire", { Text = "Auto fire (hold)", Default = false })
+
+-- VISUALS
+local PlayersEspBox = Tabs.Visuals:AddLeftGroupbox("Players")
+bindToggle(PlayersEspBox, "EspEnabled", { Text = "Player ESP", Default = false })
+bindToggle(PlayersEspBox, "EspName", { Text = "Show Name", Default = false })
+bindToggle(PlayersEspBox, "EspRole", { Text = "Show Role (Civilian/Criminal/Police)", Default = false })
+bindToggle(PlayersEspBox, "EspHealth", { Text = "Show Health", Default = false })
+bindToggle(PlayersEspBox, "EspDistance", { Text = "Show Distance", Default = false })
+bindToggle(PlayersEspBox, "EspTool", { Text = "Player Loadout Bar", Default = false })
+bindToggle(PlayersEspBox, "NpcEsp", { Text = "NPC ESP", Default = false })
+bindToggle(PlayersEspBox, "EspTracer", { Text = "Tracers", Default = false })
+bindToggle(PlayersEspBox, "SkeletonEsp", { Text = "Skeleton ESP", Default = false })
+bindSlider(PlayersEspBox, "SkeletonDistance", { Text = "Skeleton Distance (m)", Default = 250, Min = 50, Max = 1000, Rounding = 0 })
+
+local ChamsEspBox = Tabs.Visuals:AddLeftGroupbox("Chams ESP")
+bindToggle(ChamsEspBox, "EspChams", { Text = "Chams ESP", Default = false })
+bindDropdown(ChamsEspBox, "ChamsMode", { Text = "Chams Mode", Values = { "Highlight", "Box" }, Default = 1 })
+bindSlider(ChamsEspBox, "ChamFillTransparency", { Text = "Cham Fill Transparency", Default = 50, Min = 0, Max = 100, Rounding = 0 })
+bindSlider(ChamsEspBox, "ChamOutlineTransparency", { Text = "Cham Outline Transparency", Default = 0, Min = 0, Max = 100, Rounding = 0 })
+bindSlider(ChamsEspBox, "ChamRange", { Text = "Cham Range (m)", Default = 400, Min = 50, Max = 2000, Rounding = 0 })
+bindToggle(ChamsEspBox, "ChamsThroughWalls", { Text = "Chams Through Walls", Default = true })
+
+local RainbowEspBox = Tabs.Visuals:AddLeftGroupbox("Rainbow ESP")
+bindToggle(RainbowEspBox, "RainbowEsp", { Text = "Rainbow ESP", Default = false })
+bindSlider(RainbowEspBox, "RainbowSpeed", { Text = "Rainbow Speed", Default = 1, Min = 0.2, Max = 5, Rounding = 1 })
+
+local WorldEspBox = Tabs.Visuals:AddRightGroupbox("World ESP")
+bindToggle(WorldEspBox, "RobEsp", { Text = "Rob ESP (all loot)", Default = false })
+bindToggle(WorldEspBox, "RobArrow", { Text = "Rob Arrow (nearest steal)", Default = false })
+bindToggle(WorldEspBox, "PoiEsp", { Text = "POI ESP (traders/sec)", Default = false })
+bindToggle(WorldEspBox, "AlarmEsp", { Text = "Alarm ESP", Default = false })
+bindToggle(WorldEspBox, "DeathBagEsp", { Text = "Death Bag ESP", Default = false })
+bindToggle(WorldEspBox, "HeistEsp", { Text = "Heist ESP (safes/PCs)", Default = false })
+bindToggle(WorldEspBox, "CargoEsp", { Text = "Cargo ESP (bags + van)", Default = false })
+bindSlider(WorldEspBox, "EspMaxDist", { Text = "ESP Distance (m)", Default = 350, Min = 50, Max = 3000, Rounding = 0 })
+bindToggle(WorldEspBox, "RadarEnabled", { Text = "Radar / Minimap", Default = false })
+bindSlider(WorldEspBox, "RadarRange", { Text = "Radar Range (m)", Default = 150, Min = 50, Max = 600, Rounding = 0 })
+bindSlider(WorldEspBox, "RadarSize", { Text = "Radar Size (px)", Default = 220, Min = 140, Max = 360, Rounding = 0 })
+
+-- MISC
+local SpeedBox = Tabs.Misc:AddLeftGroupbox("Speed")
+bindToggle(SpeedBox, "WalkSpeedEnabled", { Text = "WalkSpeed", Default = false })
+bindSlider(SpeedBox, "WalkSpeedValue", { Text = "WalkSpeed value", Default = 25, Min = 16, Max = 100, Rounding = 0 })
+bindToggle(SpeedBox, "JumpPowerEnabled", { Text = "JumpPower", Default = false })
+bindSlider(SpeedBox, "JumpPowerValue", { Text = "JumpPower value", Default = 22, Min = 16, Max = 150, Rounding = 0 })
+bindToggle(SpeedBox, "DoubleJump", { Text = "Double Jump", Default = false })
+bindToggle(SpeedBox, "SpeedCloak", { Text = "Speed Cloak (near cops)", Default = false })
+
+local MiscBox = Tabs.Misc:AddLeftGroupbox("Misc")
+bindToggle(MiscBox, "InfoHud", { Text = "Info HUD", Default = true })
+bindSlider(MiscBox, "CameraFov", { Text = "Camera FOV", Default = 70, Min = 40, Max = 120, Rounding = 0 })
+
+local MoveBox = Tabs.Misc:AddRightGroupbox("Movement")
+bindToggle(MoveBox, "SpinBot", { Text = "Spin Bot", Default = false })
+bindSlider(MoveBox, "SpinSpeed", { Text = "Spin Speed (deg/s)", Default = 720, Min = 90, Max = 2160, Rounding = 0 })
+bindToggle(MoveBox, "Noclip", { Text = "Noclip", Default = false })
+bindDropdown(MoveBox, "NoclipMode", { Text = "Noclip Mode", Values = { "Phase Walls", "Fly" }, Default = 1 })
+bindSlider(MoveBox, "NoclipFlySpeed", { Text = "Noclip Fly Speed", Default = 40, Min = 10, Max = 160, Rounding = 0 })
+bindSlider(MoveBox, "VehicleSpeedMult", { Text = "Vehicle Speed x", Default = 2, Min = 1, Max = 6, Rounding = 1 })
+bindToggle(MoveBox, "VehicleSpeedBoost", { Text = "Vehicle Speed Boost", Default = false })
+bindDropdown(MoveBox, "VehicleBoostMode", { Text = "Boost Bind Mode", Values = { "Hold", "Toggle" }, Default = 1 })
+pcall(function()
+	MoveBox:AddLabel("Car Boost Keybind"):AddKeyPicker("VehicleBoostKey", {
+		Default = "V",
+		Mode = "Hold",
+		Text = "Car Boost",
+		Callback = function() end
+	})
+end)
+
+-- CONFIGS + THEME
+pcall(function()
+	if ThemeManager and SaveManager then
+		ThemeManager:SetLibrary(Library)
+		SaveManager:SetLibrary(Library)
+		SaveManager:IgnoreThemeSettings()
+		SaveManager:SetFolder("cosmic.fun")
+		SaveManager:SetSubFolder("configs")
+		SaveManager:BuildConfigSection(Tabs.Configs)
+		ThemeManager:ApplyToTab(Tabs.Configs)
+	end
+end)
+
+-- TOP INFO HUD BAR
+local hudGui = Instance.new("ScreenGui")
+hudGui.Name = "CosmicInfoHud"
+hudGui.ResetOnSpawn = false
+hudGui.IgnoreGuiInset = true
+hudGui.DisplayOrder = 50
+hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+hudGui.Parent = overlayParent
+
+local hudFrame = Instance.new("Frame")
+hudFrame.Position = UDim2.fromOffset(18, 18)
+hudFrame.AutomaticSize = Enum.AutomaticSize.XY
+hudFrame.BackgroundColor3 = Color3.fromRGB(10, 11, 14)
+hudFrame.BackgroundTransparency = 0.08
+hudFrame.BorderSizePixel = 0
+hudFrame.Parent = hudGui
+
+local hudStroke = Instance.new("UIStroke", hudFrame)
+hudStroke.Color = Color3.fromRGB(244, 214, 224)
+hudStroke.Thickness = 1.5
+
+local hudPad = Instance.new("UIPadding", hudFrame)
+hudPad.PaddingLeft = UDim.new(0, 14)
+hudPad.PaddingRight = UDim.new(0, 14)
+hudPad.PaddingTop = UDim.new(0, 8)
+hudPad.PaddingBottom = UDim.new(0, 8)
+
+local hudLabel = Instance.new("TextLabel")
+hudLabel.AutomaticSize = Enum.AutomaticSize.XY
+hudLabel.BackgroundTransparency = 1
+hudLabel.Font = Enum.Font.RobotoMono
+hudLabel.TextSize = 15
+hudLabel.TextColor3 = Color3.fromRGB(241, 245, 249)
+hudLabel.Text = "cosmic.fun | 00:00:00 | FPS: 60 | Ping: 0ms"
+hudLabel.Parent = hudFrame
+
+-- SILENT AIM (GunFeel.castPellet - front-FOV priority + ignore downed/dead + Target Indicator)
+task.spawn(function()
+	local LocalPlayer = Players.LocalPlayer
+	local Camera = Workspace.CurrentCamera
+
+	local weaponsFolder = RS:FindFirstChild("RobRunWeapons") or RS:FindFirstChild("RobRushWeapons")
+	local gunFeelMod = weaponsFolder and weaponsFolder:FindFirstChild("GunFeel", true)
+	if not gunFeelMod then
+		warn("[cosmic.fun] GunFeel module not found in ReplicatedStorage")
+		return
+	end
+
+	local ok, GunFeel = pcall(require, gunFeelMod)
+	if not ok or type(GunFeel) ~= "table" or type(GunFeel.castPellet) ~= "function" then
+		warn("[cosmic.fun] GunFeel missing castPellet")
+		return
+	end
+
+	if _G.__CosmicGunFeelHooked then
+		return
+	end
+	_G.__CosmicGunFeelHooked = true
+
+	local oldCastPellet = GunFeel.castPellet
+
+	local function isTargetDownedOrDead(player, char, hum)
+		if not char or not hum then
+			return true
+		end
+		if hum.Health <= 1 or hum:GetState() == Enum.HumanoidStateType.Dead then
+			return true
+		end
+		if hum.PlatformStand then
+			return true
+		end
+		for _, attr in ipairs({ "Downed", "IsDown", "Knocked", "IsKnocked", "Dead", "IsDead", "Ragdoll" }) do
+			if player:GetAttribute(attr) == true or char:GetAttribute(attr) == true then
+				return true
+			end
+		end
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("BoolValue") then
+				local n = string.lower(d.Name)
+				if d.Value == true and (n:find("down", 1, true) or n:find("knock", 1, true) or n:find("dead", 1, true) or n:find("ragdoll", 1, true)) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local function isVisibleFromOrigin(cam, origin, targetPart, char)
+		if not valToggle("VisibleCheck", false) then
+			return true
+		end
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local ignoreList = { LocalPlayer.Character, cam }
+		if valToggle("IgnoreVehicles", true) then
+			for _, obj in ipairs(Workspace:GetDescendants()) do
+				if obj:IsA("VehicleSeat") then
+					local veh = obj:FindFirstAncestorOfClass("Model")
+					if veh then
+						table.insert(ignoreList, veh)
+					end
+				end
+			end
+		end
+		params.FilterDescendantsInstances = ignoreList
+		local delta = targetPart.Position - origin
+		local result = Workspace:Raycast(origin, delta, params)
+		if not result then
+			return true
+		end
+		return result.Instance and result.Instance:IsDescendantOf(char)
+	end
+
+	local function getBestSilentAimTarget(cam, origin)
+		if not valToggle("SilentAim", true) then
+			return nil, nil
+		end
+		local screenCenter = cam.ViewportSize * 0.5
+		local fovRadius = tonumber(valOpt("FovRadius", State.FovRadius)) or State.FovRadius
+		local teamCheck = valToggle("TeamCheck", true)
+		local ignoreDown = valToggle("IgnoreDown", true)
+		local hitPartName = tostring(valOpt("HitPart", State.HitPart))
+		local hitChance = tonumber(valOpt("HitChance", State.HitChance)) or State.HitChance
+
+		if hitChance < 100 and math.random(1, 100) > hitChance then
+			return nil, nil
+		end
+
+		local bestPart = nil
+		local bestPlayer = nil
+		local bestScore = math.huge
+
+		for _, player in ipairs(Players:GetPlayers()) do
+			if player ~= LocalPlayer then
+				local sameTeam = teamCheck and LocalPlayer.Team and player.Team and LocalPlayer.Team == player.Team
+				if not sameTeam then
+					local char = player.Character
+					local hum = char and char:FindFirstChildOfClass("Humanoid")
+					if not (ignoreDown and isTargetDownedOrDead(player, char, hum)) then
+						local part = (char and char:FindFirstChild(hitPartName))
+							or (char and char:FindFirstChild("Head"))
+							or (char and char:FindFirstChild("HumanoidRootPart"))
+
+						if part and part:IsA("BasePart") then
+							local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+							if onScreen and sp.Z > 0 then
+								local dist2D = (Vector2.new(sp.X, sp.Y) - screenCenter).Magnitude
+								if dist2D <= fovRadius and isVisibleFromOrigin(cam, origin, part, char) then
+									local dist3D = (part.Position - origin).Magnitude
+									local score = dist2D + (dist3D * 0.08)
+									if score < bestScore then
+										bestScore = score
+										bestPart = part
+										bestPlayer = player
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		return bestPart, bestPlayer
+	end
+
+	_G.__CosmicGetSilentTarget = getBestSilentAimTarget
+
+	GunFeel.castPellet = function(data, dir)
+		local cam = Workspace.CurrentCamera or Camera
+		local origin = (data and data.origin) or (cam and cam.CFrame.Position) or Vector3.zero
+		local targetPart, targetPlayer = nil, nil
+		if cam then
+			targetPart, targetPlayer = getBestSilentAimTarget(cam, origin)
+		end
+
+		_G.__CosmicTargetPlayer = targetPlayer
+		_G.__CosmicTargetPart = targetPart
+
+		if targetPart then
+			local newDir = (targetPart.Position - origin).Unit
+			return {
+				Instance = targetPart,
+				Position = targetPart.Position,
+				Normal = -newDir,
+				Material = Enum.Material.Wood,
+				Distance = (targetPart.Position - origin).Magnitude
+			}, origin
+		end
+
+		return oldCastPellet(data, dir)
+	end
+end)
+
+-- TRIGGER BOT
+local lastTriggerShot = 0
+local function hasEnemyInFov(cam, radius)
+	local center = cam.ViewportSize * 0.5
+	local teamCheck = valToggle("TeamCheck", true)
+	local ignoreDown = valToggle("IgnoreDown", true)
+
+	for _, p in ipairs(plrs:GetPlayers()) do
+		if p ~= me then
+			local char = p.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local part = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+			if char and hum and part and (not ignoreDown or hum.Health > 0) then
+				local sameTeam = teamCheck and me.Team and p.Team and me.Team == p.Team
+				if not sameTeam then
+					local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+					if onScreen and sp.Z > 0 then
+						local dist2D = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+						if dist2D <= radius then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function applyTriggerBot(cam, radius)
+	if not valToggle("TriggerBot", false) then
+		return
+	end
+	local char = me.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if valToggle("TriggerRequireTool", true) and not tool then
+		return
+	end
+	if not hasEnemyInFov(cam, radius) then
+		return
+	end
+
+	local now = os.clock()
+	local delaySec = tonumber(valOpt("TriggerDelay", State.TriggerDelay)) or State.TriggerDelay
+	if now - lastTriggerShot < delaySec then
+		return
+	end
+	lastTriggerShot = now
+
+	pcall(function()
+		if tool then
+			tool:Activate()
+		elseif mouse1click then
+			mouse1click()
+		end
+	end)
+end
+
+-- ROLE DETECTOR (POLICE = blue, CRIMINAL = red, CIVILIAN = green)
+local function classifyRoleText(txt)
+	txt = string.lower(tostring(txt or ""))
+	if txt == "" then
+		return nil
+	end
+	if string.find(txt, "crim", 1, true)
+		or string.find(txt, "bandit", 1, true)
+		or string.find(txt, "robber", 1, true)
+		or string.find(txt, "wanted", 1, true)
+		or string.find(txt, "outlaw", 1, true)
+		or string.find(txt, "gang", 1, true)
+	then
+		return "CRIMINAL"
+	end
+	if string.find(txt, "pol", 1, true)
+		or string.find(txt, "cop", 1, true)
+		or string.find(txt, "swat", 1, true)
+		or string.find(txt, "sheriff", 1, true)
+		or string.find(txt, "officer", 1, true)
+	then
+		return "POLICE"
+	end
+	if string.find(txt, "civ", 1, true) or string.find(txt, "citizen", 1, true) then
+		return "CIVILIAN"
+	end
+	return nil
+end
+
+local function getPlayerRole(p)
+	local parts = {}
+	if p.Team then
+		table.insert(parts, p.Team.Name)
+		local tc = p.Team.TeamColor
+		if tc then
+			if tc == BrickColor.new("Bright blue") or tc == BrickColor.new("Navy blue") or tc == BrickColor.new("Really blue") then
+				return "POLICE", Color3.fromRGB(59, 130, 246)
+			elseif tc == BrickColor.new("Bright red") or tc == BrickColor.new("Really red") or tc == BrickColor.new("Crimson") then
+				return "CRIMINAL", Color3.fromRGB(239, 68, 68)
+			end
+		end
+	end
+
+	for _, attrName in ipairs({ "Role", "Team", "Job", "Faction", "Class", "Occupation", "Alignment" }) do
+		local v = p:GetAttribute(attrName)
+		if v ~= nil then
+			table.insert(parts, tostring(v))
+		end
+	end
+
+	local wantedAttr = p:GetAttribute("Wanted") or p:GetAttribute("Bounty") or p:GetAttribute("IsCriminal")
+	if wantedAttr == true or (type(wantedAttr) == "number" and wantedAttr > 0) then
+		return "CRIMINAL", Color3.fromRGB(239, 68, 68)
+	end
+	if p:GetAttribute("IsPolice") == true or p:GetAttribute("IsCop") == true then
+		return "POLICE", Color3.fromRGB(59, 130, 246)
+	end
+
+	local ls = p:FindFirstChild("leaderstats")
+	if ls then
+		for _, stat in ipairs(ls:GetChildren()) do
+			local n = string.lower(stat.Name)
+			if n:find("role", 1, true) or n:find("team", 1, true) or n:find("job", 1, true) or n:find("faction", 1, true) then
+				table.insert(parts, tostring(stat.Value))
+			elseif (n:find("wanted", 1, true) or n:find("bounty", 1, true)) and tonumber(stat.Value) and tonumber(stat.Value) > 0 then
+				return "CRIMINAL", Color3.fromRGB(239, 68, 68)
+			end
+		end
+	end
+
+	local char = p.Character
+	if char then
+		for _, attrName in ipairs({ "Role", "Team", "Job", "Faction" }) do
+			local v = char:GetAttribute(attrName)
+			if v ~= nil then
+				table.insert(parts, tostring(v))
+			end
+		end
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("BillboardGui") or d:IsA("TextLabel") then
+				local r = classifyRoleText(d.Name)
+				if r == "CRIMINAL" then
+					return "CRIMINAL", Color3.fromRGB(239, 68, 68)
+				elseif r == "POLICE" then
+					return "POLICE", Color3.fromRGB(59, 130, 246)
+				end
+			end
+		end
+	end
+
+	local role = classifyRoleText(table.concat(parts, " "))
+	if role == "CRIMINAL" then
+		return "CRIMINAL", Color3.fromRGB(239, 68, 68)
+	elseif role == "POLICE" then
+		return "POLICE", Color3.fromRGB(59, 130, 246)
+	end
+	return "CIVILIAN", Color3.fromRGB(34, 197, 94)
+end
+
+local function isCopNearby(hrp, radius)
+	for _, p in ipairs(plrs:GetPlayers()) do
+		if p ~= me and p.Character then
+			local role = getPlayerRole(p)
+			local otherRoot = p.Character:FindFirstChild("HumanoidRootPart")
+			if role == "POLICE" and otherRoot and (otherRoot.Position - hrp.Position).Magnitude <= radius then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- WEAPON MODS
+local lastWeaponMod = 0
+local savedFireRates = {}
+local lastAutoFire = 0
+
+local function applyWeaponMods()
+	local noRecoil = valToggle("NoRecoil", false)
+	local noSpread = valToggle("NoSpread", false)
+	local instantEquip = valToggle("InstantEquip", false)
+	local rapidFire = valToggle("RapidFire", false)
+	local mult = tonumber(valOpt("FireRateMult", State.FireRateMult)) or State.FireRateMult
+
+	local char = me.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+
+	if valToggle("AutoFire", false) and tool and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+		local now = os.clock()
+		local interval = math.clamp(0.12 / math.max(mult, 1), 0.025, 0.2)
+		if now - lastAutoFire >= interval then
+			lastAutoFire = now
+			pcall(function()
+				tool:Activate()
+			end)
+		end
+	end
+
+	if not (noRecoil or noSpread or instantEquip or rapidFire) then
+		return
+	end
+	local now = os.clock()
+	if now - lastWeaponMod < 0.35 then
+		return
+	end
+	lastWeaponMod = now
+	if not tool then
+		return
+	end
+
+	pcall(function()
+		for _, obj in ipairs(tool:GetDescendants()) do
+			if obj:IsA("NumberValue") or obj:IsA("IntValue") then
+				local n = string.lower(obj.Name)
+				if noRecoil and string.find(n, "recoil", 1, true) then
+					obj.Value = 0
+				elseif noSpread and string.find(n, "spread", 1, true) then
+					obj.Value = 0
+				elseif instantEquip and (string.find(n, "equip", 1, true) or string.find(n, "draw", 1, true)) then
+					obj.Value = 0
+				elseif rapidFire and (string.find(n, "firerate", 1, true) or string.find(n, "fire_rate", 1, true) or string.find(n, "cooldown", 1, true) or string.find(n, "delay", 1, true)) then
+					if savedFireRates[obj] == nil then
+						savedFireRates[obj] = obj.Value
+					end
+					if string.find(n, "cooldown", 1, true) or string.find(n, "delay", 1, true) then
+						obj.Value = savedFireRates[obj] / math.max(mult, 1)
+					else
+						obj.Value = savedFireRates[obj] * math.max(mult, 1)
+					end
+				end
+			end
+		end
+	end)
+end
+
+-- DOUBLE JUMP
+UserInputService.JumpRequest:Connect(function()
+	if not valToggle("DoubleJump", false) then
+		return
+	end
+	local char = me.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.FloorMaterial == Enum.Material.Air then
+		pcall(function()
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		end)
+	end
+end)
+
+-- CAR BOOST KEYBIND STATE (FIXED)
+local boostToggleState = false
+local boostHoldState = false
+
+local function getBoundCarBoostKey()
+	local boundKey = State.VehicleBoostKey or Enum.KeyCode.V
+	pcall(function()
+		local kp = Library.Options and Library.Options.VehicleBoostKey
+		if kp and kp.Value then
+			if typeof(kp.Value) == "EnumItem" then
+				boundKey = kp.Value
+			elseif type(kp.Value) == "string" and Enum.KeyCode[kp.Value] then
+				boundKey = Enum.KeyCode[kp.Value]
+			end
+		end
+	end)
+	return boundKey
+end
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+	if gpe or input.UserInputType ~= Enum.UserInputType.Keyboard then
+		return
+	end
+	if input.KeyCode == getBoundCarBoostKey() then
+		local mode = tostring(valOpt("VehicleBoostMode", State.VehicleBoostMode))
+		if mode == "Toggle" then
+			boostToggleState = not boostToggleState
+		else
+			boostHoldState = true
+		end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.Keyboard then
+		return
+	end
+	if input.KeyCode == getBoundCarBoostKey() then
+		boostHoldState = false
+	end
+end)
+
+local function isCarBoostBindActive()
+	local mode = tostring(valOpt("VehicleBoostMode", State.VehicleBoostMode))
+	if mode == "Toggle" then
+		return boostToggleState
+	end
+	if boostHoldState then
+		return true
+	end
+	local key = getBoundCarBoostKey()
+	return key and UserInputService:IsKeyDown(key) or false
+end
+
+-- VEHICLE HELPERS
+local function getActiveVehicle(char, hum)
+	local seat = hum and hum.SeatPart
+	if not seat and char then
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("WeldConstraint") or d:IsA("Weld") then
+				local p0, p1 = d.Part0, d.Part1
+				if (p0 and (p0:IsA("Seat") or p0:IsA("VehicleSeat"))) then
+					seat = p0
+					break
+				elseif (p1 and (p1:IsA("Seat") or p1:IsA("VehicleSeat"))) then
+					seat = p1
+					break
+				end
+			end
+		end
+	end
+	if not seat then
+		return nil, nil
+	end
+	local model = seat:FindFirstAncestorOfClass("Model")
+	if model == char then
+		model = nil
+	end
+	return seat, model
+end
+
+local savedSeatMaxSpeed = {}
+local function applyVehicleMods()
+	local boostOn = valToggle("VehicleSpeedBoost", false) or isCarBoostBindActive()
+	local mult = math.clamp(tonumber(valOpt("VehicleSpeedMult", State.VehicleSpeedMult)) or State.VehicleSpeedMult, 1, 6)
+	local char = me.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local seat = getActiveVehicle(char, hum)
+
+	if not seat or not seat:IsA("VehicleSeat") then
+		return
+	end
+
+	pcall(function()
+		if savedSeatMaxSpeed[seat] == nil then
+			savedSeatMaxSpeed[seat] = seat.MaxSpeed
+		end
+
+		if boostOn then
+			local baseMax = savedSeatMaxSpeed[seat]
+			local targetMax = baseMax * mult
+			if seat.MaxSpeed < targetMax then
+				seat.MaxSpeed = targetMax
+			end
+
+			local throttle = seat.Throttle
+			if math.abs(throttle) > 0.05 then
+				local vel = seat.AssemblyLinearVelocity
+				local look = seat.CFrame.LookVector
+				local horizLook = Vector3.new(look.X, 0, look.Z)
+				if horizLook.Magnitude > 0.01 then
+					horizLook = horizLook.Unit
+					local desiredHoriz = horizLook * (throttle * math.max(baseMax, 42) * mult)
+					local blended = Vector3.new(vel.X, 0, vel.Z):Lerp(desiredHoriz, 0.35)
+					seat.AssemblyLinearVelocity = Vector3.new(blended.X, vel.Y, blended.Z)
+				end
+			end
+		elseif savedSeatMaxSpeed[seat] then
+			seat.MaxSpeed = savedSeatMaxSpeed[seat]
+		end
+	end)
+end
+
+-- SPEED + MOVEMENT MODS
+local noclipCache = {}
+local function applyMovementMods(dt, cam)
+	local char = me.Character
+	if not char then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+
+	local noclipOn = valToggle("Noclip", false)
+	local noclipMode = tostring(valOpt("NoclipMode", State.NoclipMode))
+	local flySpeed = tonumber(valOpt("NoclipFlySpeed", State.NoclipFlySpeed)) or State.NoclipFlySpeed
+
+	if noclipOn then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				if noclipCache[part] == nil then
+					noclipCache[part] = part.CanCollide
+				end
+				part.CanCollide = false
+			end
+		end
+		if noclipMode == "Fly" and hrp then
+			local moveVec = Vector3.zero
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveVec += cam.CFrame.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveVec -= cam.CFrame.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveVec -= cam.CFrame.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveVec += cam.CFrame.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveVec += Vector3.yAxis end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then moveVec -= Vector3.yAxis end
+			if moveVec.Magnitude > 0 then
+				hrp.AssemblyLinearVelocity = moveVec.Unit * flySpeed
+			else
+				hrp.AssemblyLinearVelocity = Vector3.zero
+			end
+		end
+	elseif next(noclipCache) ~= nil then
+		for part, prev in pairs(noclipCache) do
+			if part and part.Parent then
+				pcall(function()
+					part.CanCollide = prev
+				end)
+			end
+		end
+		table.clear(noclipCache)
+	end
+
+	if hum then
+		pcall(function()
+			local wsEnabled = valToggle("WalkSpeedEnabled", false)
+			local cloakActive = valToggle("SpeedCloak", false) and hrp and isCopNearby(hrp, 90)
+			if wsEnabled or cloakActive then
+				local targetSpeed = tonumber(valOpt("WalkSpeedValue", State.WalkSpeedValue)) or State.WalkSpeedValue
+				if cloakActive then
+					targetSpeed = math.max(targetSpeed, 34)
+				end
+				hum.WalkSpeed = targetSpeed
+			end
+			if valToggle("JumpPowerEnabled", false) then
+				hum.UseJumpPower = true
+				hum.JumpPower = tonumber(valOpt("JumpPowerValue", State.JumpPowerValue)) or State.JumpPowerValue
+			end
+			if valToggle("SpinBot", false) and hrp then
+				local spinDeg = tonumber(valOpt("SpinSpeed", State.SpinSpeed)) or State.SpinSpeed
+				hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(spinDeg * dt), 0)
+			end
+		end)
+	end
+end
+
+_G.__CosmicVehicleConn = RunService.Heartbeat:Connect(function()
+	applyVehicleMods()
+end)
+
+-- FOV + TARGET INDICATOR + RADAR + ESP + SKELETON + WORLD ESP
+local fovGui = Instance.new("ScreenGui")
+fovGui.Name = "CosmicObsidianFov"
+fovGui.ResetOnSpawn = false
+fovGui.IgnoreGuiInset = true
+fovGui.DisplayOrder = 1
+fovGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+fovGui.Parent = overlayParent
+
+local fovCircle = Instance.new("Frame")
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+fovCircle.BackgroundTransparency = 1
+fovCircle.Active = false
+fovCircle.Visible = false
+fovCircle.Parent = fovGui
+Instance.new("UICorner", fovCircle).CornerRadius = UDim.new(1, 0)
+local fovStroke = Instance.new("UIStroke", fovCircle)
+fovStroke.Thickness = 2
+
+local targetText = Instance.new("TextLabel")
+targetText.AnchorPoint = Vector2.new(0.5, 0)
+targetText.Size = UDim2.fromOffset(260, 22)
+targetText.BackgroundTransparency = 1
+targetText.Font = Enum.Font.GothamBold
+targetText.TextSize = 13
+targetText.TextColor3 = Color3.fromRGB(248, 113, 113)
+targetText.TextStrokeTransparency = 0.25
+targetText.Text = ""
+targetText.Visible = false
+targetText.Parent = fovGui
+
+local targetSnapLine = nil
+if Drawing and Drawing.new then
+	pcall(function()
+		targetSnapLine = Drawing.new("Line")
+		targetSnapLine.Thickness = 1.5
+		targetSnapLine.Color = Color3.fromRGB(248, 113, 113)
+		targetSnapLine.Visible = false
+	end)
+end
+
+local radarFrame = Instance.new("Frame")
+radarFrame.Position = UDim2.fromOffset(18, 72)
+radarFrame.Size = UDim2.fromOffset(220, 220)
+radarFrame.BackgroundColor3 = Color3.fromRGB(12, 14, 18)
+radarFrame.BackgroundTransparency = 0.2
+radarFrame.BorderSizePixel = 0
+radarFrame.Visible = false
+radarFrame.Parent = hudGui
+Instance.new("UICorner", radarFrame).CornerRadius = UDim.new(0, 8)
+local radarStroke = Instance.new("UIStroke", radarFrame)
+radarStroke.Color = Color3.fromRGB(64, 70, 84)
+radarStroke.Thickness = 1
+
+local radarCenterDot = Instance.new("Frame")
+radarCenterDot.Size = UDim2.fromOffset(6, 6)
+radarCenterDot.Position = UDim2.fromScale(0.5, 0.5)
+radarCenterDot.AnchorPoint = Vector2.new(0.5, 0.5)
+radarCenterDot.BackgroundColor3 = Color3.fromRGB(96, 165, 250)
+radarCenterDot.BorderSizePixel = 0
+radarCenterDot.Parent = radarFrame
+Instance.new("UICorner", radarCenterDot).CornerRadius = UDim.new(1, 0)
+
+local radarDots = {}
+local espM, chamsM, skelM, entM, lastScan = {}, {}, {}, {}, 0
+local frameCounter, fpsAccum, fpsValue = 0, 0, 60
+
+local SKELETON_PAIRS = {
+	{ "Head", "UpperTorso" },
+	{ "UpperTorso", "LowerTorso" },
+	{ "UpperTorso", "LeftUpperArm" },
+	{ "LeftUpperArm", "LeftLowerArm" },
+	{ "UpperTorso", "RightUpperArm" },
+	{ "RightUpperArm", "RightLowerArm" },
+	{ "LowerTorso", "LeftUpperLeg" },
+	{ "LeftUpperLeg", "LeftLowerLeg" },
+	{ "LowerTorso", "RightUpperLeg" },
+	{ "RightUpperLeg", "RightLowerLeg" },
+	{ "Head", "Torso" },
+	{ "Torso", "Left Arm" },
+	{ "Torso", "Right Arm" },
+	{ "Torso", "Left Leg" },
+	{ "Torso", "Right Leg" }
+}
+
+local function dropEsp(p)
+	local o = espM[p]
+	if o then
+		pcall(function()
+			for _, d in pairs(o) do
+				d:Remove()
+			end
+		end)
+		espM[p] = nil
+	end
+	if chamsM[p] then
+		pcall(function()
+			chamsM[p]:Destroy()
+		end)
+		chamsM[p] = nil
+	end
+	if skelM[p] then
+		pcall(function()
+			for _, ln in ipairs(skelM[p]) do
+				ln:Remove()
+			end
+		end)
+		skelM[p] = nil
+	end
+	if radarDots[p] then
+		pcall(function()
+			radarDots[p]:Destroy()
+		end)
+		radarDots[p] = nil
+	end
+end
+plrs.PlayerRemoving:Connect(dropEsp)
+
+local function getEsp(p)
+	if not (Drawing and Drawing.new) then
+		return nil
+	end
+	if not espM[p] then
+		local ok, o = pcall(function()
+			local function sq(f, c)
+				local x = Drawing.new("Square")
+				x.Filled = f
+				x.Visible = false
+				if c then x.Color = c end
+				return x
+			end
+			local function ln(t)
+				local x = Drawing.new("Line")
+				x.Thickness = t
+				x.Visible = false
+				return x
+			end
+			local function tx()
+				local x = Drawing.new("Text")
+				x.Center = true
+				x.Outline = true
+				x.Visible = false
+				return x
+			end
+			return {
+				box = sq(false),
+				tracer = ln(1.1),
+				name = tx(),
+				role = tx(),
+				dist = tx(),
+				tool = tx(),
+				hpBg = sq(true, Color3.fromRGB(10, 14, 21)),
+				hp = sq(true)
+			}
+		end)
+		if ok then espM[p] = o end
+	end
+	return espM[p]
+end
+
+local function getSkeletonLines(p)
+	if not (Drawing and Drawing.new) then
+		return nil
+	end
+	if not skelM[p] then
+		local list = {}
+		for i = 1, #SKELETON_PAIRS do
+			local ok, ln = pcall(function()
+				local x = Drawing.new("Line")
+				x.Thickness = 1.4
+				x.Visible = false
+				return x
+			end)
+			if ok then table.insert(list, ln) end
+		end
+		skelM[p] = list
+	end
+	return skelM[p]
+end
+
+_G.__CosmicObsidianConn = RunService.RenderStepped:Connect(function(dt)
+	local cam = Workspace.CurrentCamera
+	if not cam then
+		return
+	end
+
+	frameCounter += 1
+	fpsAccum += dt
+	if fpsAccum >= 0.5 then
+		fpsValue = math.floor(frameCounter / fpsAccum + 0.5)
+		frameCounter = 0
+		fpsAccum = 0
+	end
+	local hudOn = valToggle("InfoHud", true)
+	hudFrame.Visible = hudOn
+	if hudOn then
+		local clockStr = os.date("%H:%M:%S")
+		local pingMs = detectPingMs()
+		hudLabel.Text = string.format("cosmic.fun | %s | FPS: %d | Ping: %dms", clockStr, fpsValue, pingMs)
+	end
+
+	local vp, center = cam.ViewportSize, cam.ViewportSize * 0.5
+	local fovCol = valOpt("FovColor", State.FovColor)
+	local radius = tonumber(valOpt("FovRadius", State.FovRadius)) or State.FovRadius
+
+	fovCircle.Visible = valToggle("SilentAim", true) and valToggle("FovCircle", true)
+	if fovCircle.Visible then
+		fovCircle.Position = UDim2.fromOffset(center.X, center.Y)
+		fovCircle.Size = UDim2.fromOffset(radius * 2, radius * 2)
+		fovStroke.Color = fovCol
+	end
+
+	-- Target Indicator + Snapline
+	local tPart, tPlayer = nil, nil
+	if _G.__CosmicGetSilentTarget then
+		tPart, tPlayer = _G.__CosmicGetSilentTarget(cam, cam.CFrame.Position)
+	else
+		tPart, tPlayer = _G.__CosmicTargetPart, _G.__CosmicTargetPlayer
+	end
+
+	if valToggle("SilentAim", true) and tPart and tPlayer and tPart.Parent then
+		local sp, onScreen = cam:WorldToViewportPoint(tPart.Position)
+		local distM = math.floor((tPart.Position - cam.CFrame.Position).Magnitude)
+		targetText.Position = UDim2.fromOffset(center.X, center.Y + radius + 10)
+		targetText.Text = string.format("TARGET: %s [%dm]", tPlayer.Name, distM)
+		targetText.Visible = true
+
+		if targetSnapLine then
+			if valToggle("Snapline", false) and onScreen and sp.Z > 0 then
+				targetSnapLine.From = center
+				targetSnapLine.To = Vector2.new(sp.X, sp.Y)
+				targetSnapLine.Color = fovCol
+				targetSnapLine.Visible = true
+			else
+				targetSnapLine.Visible = false
+			end
+		end
+	else
+		targetText.Visible = false
+		if targetSnapLine then
+			targetSnapLine.Visible = false
+		end
+	end
+
+	pcall(function()
+		local targetFov = tonumber(valOpt("CameraFov", State.CameraFov)) or State.CameraFov
+		if valToggle("ZoomEnabled", false) and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+			cam.FieldOfView = State.ZoomFov
+		else
+			cam.FieldOfView = targetFov
+		end
+	end)
+
+	applyTriggerBot(cam, radius)
+	applyWeaponMods()
+	applyMovementMods(dt, cam)
+
+	local radarOn = valToggle("RadarEnabled", false)
+	local radarSize = tonumber(valOpt("RadarSize", State.RadarSize)) or State.RadarSize
+	local radarRange = math.max(tonumber(valOpt("RadarRange", State.RadarRange)) or State.RadarRange, 10)
+	radarFrame.Visible = radarOn
+	if radarOn then
+		radarFrame.Size = UDim2.fromOffset(radarSize, radarSize)
+	end
+
+	local anyWorld = valToggle("RobEsp", false) or valToggle("RobArrow", false) or valToggle("PoiEsp", false)
+		or valToggle("AlarmEsp", false) or valToggle("DeathBagEsp", false) or valToggle("HeistEsp", false) or valToggle("CargoEsp", false)
+	local maxDist = tonumber(valOpt("EspMaxDist", State.EspMaxDist)) or State.EspMaxDist
+
+	if anyWorld and os.clock() - lastScan > 2.5 then
+		lastScan = os.clock()
+		local seen = {}
+		local myRoot = me.Character and me.Character:FindFirstChild("HumanoidRootPart")
+		for _, o in ipairs(Workspace:GetDescendants()) do
+			if o:IsA("Model") or o:IsA("BasePart") then
+				local n = string.lower(o.Name)
+				local lbl, col
+				if valToggle("CargoEsp", false) and (n:find("cargo", 1, true) or n:find("van", 1, true)) then
+					lbl, col = "CARGO", Color3.fromRGB(56, 189, 248)
+				elseif valToggle("DeathBagEsp", false) and (n:find("bag", 1, true) or n:find("death", 1, true)) then
+					lbl, col = "BAG", Color3.fromRGB(248, 113, 113)
+				elseif valToggle("HeistEsp", false) and (n:find("safe", 1, true) or n:find("vault", 1, true) or n:find("pc", 1, true)) then
+					lbl, col = "HEIST", Color3.fromRGB(250, 204, 21)
+				elseif valToggle("AlarmEsp", false) and n:find("alarm", 1, true) then
+					lbl, col = "ALARM", Color3.fromRGB(251, 146, 60)
+				elseif valToggle("PoiEsp", false) and (n:find("trader", 1, true) or n:find("dealer", 1, true) or n:find("shop", 1, true)) then
+					lbl, col = "POI", Color3.fromRGB(74, 222, 128)
+				elseif valToggle("RobEsp", false) and (n:find("loot", 1, true) or n:find("cash", 1, true) or n:find("gold", 1, true) or n:find("steal", 1, true)) then
+					lbl, col = "LOOT", Color3.fromRGB(244, 114, 182)
+				end
+
+				if lbl then
+					local base = o:IsA("Model") and (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart")) or o
+					if base and base:IsA("BasePart") then
+						local d = myRoot and (base.Position - myRoot.Position).Magnitude or 0
+						if d <= maxDist then
+							seen[o] = true
+							local bb = entM[o]
+							if not bb then
+								bb = Instance.new("BillboardGui")
+								bb.Size = UDim2.fromOffset(110, 20)
+								bb.AlwaysOnTop = true
+								bb.Active = false
+								bb.Adornee = base
+								bb.Parent = fovGui
+								local tl = Instance.new("TextLabel")
+								tl.Size = UDim2.fromScale(1, 1)
+								tl.BackgroundTransparency = 1
+								tl.Font = Enum.Font.GothamBold
+								tl.TextSize = 11
+								tl.TextStrokeTransparency = 0.25
+								tl.Parent = bb
+								entM[o] = bb
+							end
+							local tl = bb:FindFirstChildOfClass("TextLabel")
+							if tl then
+								tl.Text = string.format("%s [%dm]", lbl, math.floor(d))
+								tl.TextColor3 = col
+							end
+						end
+					end
+				end
+			end
+		end
+		for o, bb in pairs(entM) do
+			if not seen[o] or not o.Parent then
+				pcall(function() bb:Destroy() end)
+				entM[o] = nil
+			end
+		end
+	elseif not anyWorld then
+		for o, bb in pairs(entM) do
+			pcall(function() bb:Destroy() end)
+			entM[o] = nil
+		end
+	end
+
+	local rainbowOn = valToggle("RainbowEsp", false)
+	local rainbowSpeed = tonumber(valOpt("RainbowSpeed", State.RainbowSpeed)) or State.RainbowSpeed
+	local rainbowColor = Color3.fromHSV((os.clock() * rainbowSpeed * 0.25) % 1, 0.85, 1)
+
+	local chamsOn = valToggle("EspChams", false)
+	local chamsMode = tostring(valOpt("ChamsMode", State.ChamsMode))
+	local chamFillTrans = math.clamp((tonumber(valOpt("ChamFillTransparency", State.ChamFillTransparency)) or 50) / 100, 0, 1)
+	local chamOutTrans = math.clamp((tonumber(valOpt("ChamOutlineTransparency", State.ChamOutlineTransparency)) or 0) / 100, 0, 1)
+	local chamRange = tonumber(valOpt("ChamRange", State.ChamRange)) or 400
+	local chamsWalls = valToggle("ChamsThroughWalls", true)
+
+	local espOn = valToggle("EspEnabled", false)
+	local skelOn = valToggle("SkeletonEsp", false)
+	local skelRange = tonumber(valOpt("SkeletonDistance", State.SkeletonDistance)) or 250
+	local myRoot = me.Character and me.Character:FindFirstChild("HumanoidRootPart")
+
+	for _, p in ipairs(plrs:GetPlayers()) do
+		if p ~= me then
+			local o, char = getEsp(p), p.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local dist = hrp and (hrp.Position - cam.CFrame.Position).Magnitude or 9e9
+			local alive = hum and hum.Health > 0
+			local roleLabel, roleCol = getPlayerRole(p)
+			local mainCol = rainbowOn and rainbowColor or roleCol
+
+			if radarOn and hrp and myRoot and dist <= radarRange then
+				local dot = radarDots[p]
+				if not dot then
+					dot = Instance.new("Frame")
+					dot.Size = UDim2.fromOffset(7, 7)
+					dot.AnchorPoint = Vector2.new(0.5, 0.5)
+					dot.BorderSizePixel = 0
+					dot.Parent = radarFrame
+					Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+					radarDots[p] = dot
+				end
+				local rel = (hrp.Position - myRoot.Position)
+				local nx = math.clamp(rel.X / radarRange, -0.45, 0.45)
+				local nz = math.clamp(rel.Z / radarRange, -0.45, 0.45)
+				dot.Position = UDim2.fromScale(0.5 + nx, 0.5 + nz)
+				dot.BackgroundColor3 = mainCol
+				dot.Visible = true
+			elseif radarDots[p] then
+				radarDots[p].Visible = false
+			end
+
+			if chamsOn and chamsMode == "Highlight" and char and hrp and alive and dist <= chamRange then
+				local h = chamsM[p]
+				if not h or h.Parent ~= char then
+					if h then pcall(function() h:Destroy() end) end
+					h = Instance.new("Highlight")
+					h.Parent = char
+					chamsM[p] = h
+				end
+				h.DepthMode = chamsWalls and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
+				h.FillColor = mainCol
+				h.OutlineColor = mainCol
+				h.FillTransparency = chamFillTrans
+				h.OutlineTransparency = chamOutTrans
+			elseif chamsM[p] then
+				pcall(function() chamsM[p]:Destroy() end)
+				chamsM[p] = nil
+			end
+
+			local skelLines = getSkeletonLines(p)
+			if skelOn and skelLines and char and alive and dist <= skelRange then
+				for idx, pair in ipairs(SKELETON_PAIRS) do
+					local ln = skelLines[idx]
+					local p0 = char:FindFirstChild(pair[1])
+					local p1 = char:FindFirstChild(pair[2])
+					if ln and p0 and p1 and p0:IsA("BasePart") and p1:IsA("BasePart") then
+						local s0, v0 = cam:WorldToViewportPoint(p0.Position)
+						local s1, v1 = cam:WorldToViewportPoint(p1.Position)
+						if v0 and v1 and s0.Z > 0 and s1.Z > 0 then
+							ln.From = Vector2.new(s0.X, s0.Y)
+							ln.To = Vector2.new(s1.X, s1.Y)
+							ln.Color = mainCol
+							ln.Visible = true
+						else
+							ln.Visible = false
+						end
+					elseif ln then
+						ln.Visible = false
+					end
+				end
+			elseif skelLines then
+				for _, ln in ipairs(skelLines) do ln.Visible = false end
+			end
+
+			local hide = (not espOn) or not char or not hrp or not alive or dist > maxDist
+			if hide then
+				if o then
+					pcall(function()
+						for _, d in pairs(o) do d.Visible = false end
+					end)
+				end
+			else
+				local sp, vis = cam:WorldToViewportPoint(hrp.Position)
+				if o and vis and sp.Z > 0 then
+					pcall(function()
+						local topP = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.6, 0))
+						local botP = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.1, 0))
+						local h = math.clamp(math.abs(botP.Y - topP.Y), 8, 900)
+						local w = h * 0.56
+						local x, y = sp.X - w * 0.5, topP.Y
+
+						o.box.Visible = (chamsOn and chamsMode == "Box") or valToggle("EspBox", true)
+						if o.box.Visible then
+							o.box.Size = Vector2.new(w, h)
+							o.box.Position = Vector2.new(x, y)
+							o.box.Color = mainCol
+						end
+						o.tracer.Visible = valToggle("EspTracer", false)
+						if o.tracer.Visible then
+							o.tracer.From = Vector2.new(center.X, vp.Y)
+							o.tracer.To = Vector2.new(sp.X, botP.Y)
+							o.tracer.Color = mainCol
+						end
+						o.name.Visible = valToggle("EspName", false)
+						if o.name.Visible then
+							o.name.Size = 13
+							o.name.Text = p.Name
+							o.name.Position = Vector2.new(sp.X, y - 16)
+							o.name.Color = mainCol
+						end
+						o.role.Visible = valToggle("EspRole", false)
+						if o.role.Visible then
+							o.role.Size = 12
+							o.role.Text = "[" .. roleLabel .. "]"
+							o.role.Position = Vector2.new(sp.X, y - 30)
+							o.role.Color = roleCol
+						end
+						o.dist.Visible = valToggle("EspDistance", false)
+						if o.dist.Visible then
+							o.dist.Size = 12
+							o.dist.Text = math.floor(dist) .. "m"
+							o.dist.Position = Vector2.new(sp.X, y + h + 2)
+							o.dist.Color = mainCol
+						end
+						local tool = char:FindFirstChildOfClass("Tool")
+						o.tool.Visible = valToggle("EspTool", false) and tool ~= nil
+						if o.tool.Visible then
+							o.tool.Size = 12
+							o.tool.Text = tool.Name
+							o.tool.Position = Vector2.new(sp.X, y + h + 16)
+							o.tool.Color = mainCol
+						end
+						local hp = valToggle("EspHealth", false) and hum
+						o.hpBg.Visible = hp
+						o.hp.Visible = hp
+						if hp then
+							local r = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+							o.hpBg.Size = Vector2.new(4, h)
+							o.hpBg.Position = Vector2.new(x - 7, y)
+							o.hp.Size = Vector2.new(2, math.max(h * r, 1))
+							o.hp.Position = Vector2.new(x - 6, y + h * (1 - r))
+							o.hp.Color = mainCol
+						end
+					end)
+				elseif o then
+					pcall(function()
+						for _, d in pairs(o) do d.Visible = false end
+					end)
+				end
+			end
+		end
+	end
+end)
